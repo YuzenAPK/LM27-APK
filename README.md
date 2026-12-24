@@ -80,3 +80,18 @@ Actions 탭 › **APK 빌드 · 릴리스** › **Run workflow**에서 버전(�
 - 설정 › 데이터 › **앱 업데이트 확인**으로 직접 확인할 수도 있습니다.
 - 확인할 레포 주소는 빌드할 때 그 레포(`github.repository`)로 정해집니다. 레포를 옮기면 옮긴 뒤 빌드한 앱부터 새 레포를 봅니다.
 - 코드: `android/app/src/main/java/party/lm27/app/LMUpdatePlugin.java` (받기 · 설치 화면), `app-src/lm27app.js`의 4번 (확인 · 창)
+
+## 바뀐 파일만 받는 업데이트 (배포용)
+
+- 게임 파일만 바뀐 업데이트는 **바뀐 파일만** 받습니다 (보통 몇 MB). 알림 창에는 버전과 받을 크기만 보입니다.
+  - 받은 뒤 **지금 적용**(게임이 새로 열림) 또는 **나중에**(다음에 앱을 켤 때 적용).
+  - 설정 › 데이터 › 앱 업데이트 확인 줄에 지금 버전(받은 업데이트 포함)이 보입니다.
+- 안드로이드 쪽 파일(`android/app/src`, gradle 파일, `package-lock.json`)이 바뀐 빌드는 지금처럼 **전체 APK**로 업데이트합니다.
+- 동작
+  - 빌드할 때 게임 파일을 이 레포의 **GitHub Pages**(`https://<계정>.github.io/<레포>/`)에 올립니다. 파일 이름은 내용 해시(`f/<sha256>`), 첫 화면 없음, 검색 제외(`robots.txt`).
+  - 파일 목록 `manifest.json`에는 **APK 서명 키**로 서명(`manifest.sig`)합니다. 앱은 자기 APK 서명 인증서로 확인하므로, 서명 키를 가진 사람만 업데이트를 낼 수 있습니다. 새 Secret은 필요 없습니다.
+  - 앱은 받은 파일을 해시로 확인한 뒤 앱 저장 공간에 두고, APK 안 파일과 다른 경로만 그 파일로 보여 줍니다.
+  - 새 APK를 설치하면 받아 둔 파일을 비웁니다. 받은 파일로 두 번 켰는데 게임이 시작되지 않으면 APK 안 파일로 돌아갑니다.
+- **처음 한 번:** Settings › Pages › Build and deployment › Source를 **GitHub Actions**로 바꿉니다. 꺼져 있으면 APK 릴리스는 그대로 되고 Pages 올리기만 실패합니다.
+- 제작용은 이 방식을 쓰지 않습니다 (전체 APK만).
+- 코드: `android/app/src/main/java/party/lm27/app/LMWeb.java` · `LMWebClient.java`, `safety/webfiles.py`, 워크플로의 "서명" 단계와 `pages` 작업

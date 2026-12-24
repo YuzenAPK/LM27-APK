@@ -102,6 +102,8 @@ jobs:
     if: needs.check.outputs.build == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    outputs:
+      web: ${{ steps.web.outputs.web }}
     env:
       VERSION: ${{ needs.check.outputs.version }}
       GAME_REF: ${{ needs.check.outputs.ref }}
@@ -137,6 +139,13 @@ jobs:
           if taken "$TAGV"; then echo "::error::릴리스 v$TAGV 가 이미 있습니다"; exit 1; fi
           echo "버전 이름 $VERSION (게임 $GV) · 태그 v$TAGV"
           { echo "VERSION=$VERSION"; echo "TAGV=$TAGV"; echo "GAME_SHA=$SHA7"; echo "GAME_VER=$GV"; } >> "$GITHUB_ENV"
+          # 바뀐 파일만 받는 업데이트: 안드로이드 쪽 파일이 같으면 같은 판(native). 다르면 앱은 전체 APK로만 업데이트한다
+          NATIVE=$(git ls-files -z android/app/src android/app/build.gradle android/build.gradle android/variables.gradle android/gradle package-lock.json \
+            | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16)
+          OWNER="${GITHUB_REPOSITORY%%/*}"; REPO_NAME="${GITHUB_REPOSITORY#*/}"
+          WEB_BASE="https://${OWNER,,}.github.io/${REPO_NAME}/"
+          echo "안드로이드 판 $NATIVE · 게임 파일 주소 $WEB_BASE"
+          { echo "LM27_NATIVE=$NATIVE"; echo "LM27_WEB_BASE=$WEB_BASE"; } >> "$GITHUB_ENV"
 
       - uses: actions/setup-java@v4
         with:
@@ -168,6 +177,9 @@ jobs:
           echo "playwright 받기"; npm i --prefix "$RUNNER_TEMP/pw" --no-save --no-audit --no-fund playwright@1.63.0 > /dev/null
           echo "크롬 설치"; timeout 300 "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps chromium > /dev/null
           echo "점검 시작"; NODE_PATH="$RUNNER_TEMP/pw/node_modules" node safety/smoke.js www
+
+      - name: 파일 목록 넣기 (바뀐 파일만 받는 업데이트용)
+        run: python3 safety/webfiles.py list www
 
       - name: 안드로이드 프로젝트에 넣기
         run: npx cap sync android
@@ -212,6 +224,23 @@ jobs:
             "$BT/aapt2" dump badging "$OUT" | sed -n 1p
             APKS="$APKS $OUT"
           done
+          # 바뀐 파일만 받는 업데이트: 배포용을 만들었으면 게임 파일 사이트를 만들고, 목록에 APK 서명 키로 서명한다
+          #   앱은 자기 APK 서명 인증서로 이 서명을 확인한다 (같은 키를 가진 사람만 업데이트를 낼 수 있음)
+          if [ -f "LM27-${TAGV}.apk" ]; then
+            SITE="$RUNNER_TEMP/site"; P12="$RUNNER_TEMP/k.p12"; KEY="$RUNNER_TEMP/k.pem"
+            python3 safety/webfiles.py site www "$SITE" "$((1000 + VCODE))" "$VERSION" "$LM27_NATIVE"
+            keytool -importkeystore -noprompt -srckeystore "$J" -srcstorepass:env KSP -srcalias "$KA" -srckeypass:env KP \
+              -destkeystore "$P12" -deststoretype PKCS12 -deststorepass:env KSP -destkeypass:env KSP > /dev/null 2>&1
+            openssl pkcs12 -in "$P12" -nocerts -nodes -passin env:KSP 2>/dev/null | openssl pkey -out "$KEY"
+            openssl dgst -sha256 -sign "$KEY" -out "$RUNNER_TEMP/sig.bin" "$SITE/manifest.json"
+            base64 -w0 "$RUNNER_TEMP/sig.bin" > "$SITE/manifest.sig"
+            # 확인: APK를 서명한 그 인증서로 서명이 맞는지 (앱이 하는 것과 같은 확인)
+            keytool -exportcert -rfc -keystore "$J" -storepass:env KSP -alias "$KA" > "$RUNNER_TEMP/cert.pem" 2>/dev/null
+            openssl x509 -in "$RUNNER_TEMP/cert.pem" -pubkey -noout > "$RUNNER_TEMP/pub.pem"
+            openssl dgst -sha256 -verify "$RUNNER_TEMP/pub.pem" -signature "$RUNNER_TEMP/sig.bin" "$SITE/manifest.json"
+            rm -f "$P12" "$KEY" "$RUNNER_TEMP/sig.bin"
+            echo "WEB_SITE=$SITE" >> "$GITHUB_ENV"
+          fi
           rm -f "$J"
           [ -n "$APKS" ] || { echo "::error::빌드된 APK가 없습니다"; exit 1; }
           echo "APKS=$APKS" >> "$GITHUB_ENV"
@@ -269,3 +298,28 @@ jobs:
           jq -n --arg c "$MSG" '{username: "LM27 APK 빌드", content: $c, allowed_mentions: {parse: []}}' > hook.json
           curl -fsS -o /dev/null -H 'Content-Type: application/json' --data @hook.json "$HOOK" && echo "디스코드에 알렸습니다"
           rm -f hook.json
+
+      - name: 게임 파일 사이트 묶기 (바뀐 파일만 받는 업데이트용)
+        id: web
+        if: env.WEB_SITE != ''
+        run: echo "web=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-pages-artifact@v3
+        if: env.WEB_SITE != ''
+        with:
+          path: ${{ env.WEB_SITE }}
+
+  # 바뀐 파일만 받는 업데이트: 게임 파일을 GitHub Pages(https://<계정>.github.io/<레포>/)에 올린다
+  #   파일 이름은 내용 해시(f/<sha256>), 첫 화면 없음, 검색 제외(robots.txt). 배포용을 만든 실행에서만
+  pages:
+    needs: build
+    if: needs.build.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+    steps:
+      - uses: actions/deploy-pages@v4

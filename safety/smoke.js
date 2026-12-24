@@ -51,7 +51,10 @@ setTimeout(() => { console.log(`::error::앱 동작 점검이 4분 안에 끝나
     window.Capacitor = { isNativePlatform: () => true, nativePromise: async (pl, m, o) => {
       if (pl === 'LMUpdate') {
         const U = window.__upd = window.__upd || { calls: [] }; U.calls.push(m);
-        if (m === 'info') return { pkg: 'party.lm27.app', code: 1, name: '0.0.1', canInstall: true };
+        if (m === 'info') return { pkg: 'party.lm27.app', code: 1, name: '0.0.1', canInstall: true, web: !!window.__webMode, webCode: 1, webName: '' };
+        if (m === 'webCheck') return window.__webMode ? { update: true, code: 50, name: '5.0.0', size: 3670016 } : { update: false, native: false };
+        if (m === 'webDownload' || m === 'webApply' || m === 'webOk') return {};
+        if (m === 'webStatus') return { state: 'done', done: 3670016, total: 3670016, error: '' };
         if (m === 'download') return {};
         if (m === 'status') return { state: 'done', done: 10, total: 10, error: '' };
         if (m === 'install') return { needPermission: false };
@@ -98,6 +101,21 @@ setTimeout(() => { console.log(`::error::앱 동작 점검이 4분 안에 끝나
     if (!calls.includes('download') || !calls.includes('install')) fail('받기 → 설치 화면 순서가 돌지 않음: ' + calls.join(','));
     await closeModals();
   });
+  await step('바뀐 파일만 받는 업데이트', async () => {
+    await closeModals();
+    await p.evaluate(async () => { window.__webMode = true; window.__upd.calls = []; const f = await window.LMUpdate.check(true); window.__webF = f; if (f && !f.latest) window.LMUpdate.ask(f); });
+    const f = await p.evaluate(() => window.__webF);
+    if (!f || !f.web) return fail('바뀐 파일 업데이트를 찾지 못함: ' + JSON.stringify(f));
+    const txt = await p.locator('.modal-back').last().textContent();
+    if (!/5\.0\.0/.test(txt) || !/3\.5MB/.test(txt)) fail('알림 창 내용이 다름: ' + txt.slice(0, 120));
+    if (/개 파일|파일 \d|\d+개/.test(txt)) fail('알림 창에 파일 개수가 보임: ' + txt.slice(0, 120));
+    await p.locator('.modal-foot button', { hasText: '지금 받기' }).last().click(); await p.waitForTimeout(1500);
+    await p.locator('button', { hasText: '지금 적용' }).last().click(); await p.waitForTimeout(800);
+    const calls = await p.evaluate(() => window.__upd.calls);
+    if (!calls.includes('webDownload') || !calls.includes('webApply') || calls.includes('download')) fail('받기 → 적용 순서가 다름: ' + calls.join(','));
+    await p.evaluate(() => { window.__webMode = false; });
+    await closeModals();
+  });
   await step('보이는 로그인 · 투표 글자', async () => {
     await closeModals();
     const t = await p.evaluate(() => [...document.querySelectorAll('body *')].filter(e => e.offsetParent !== null && !e.children.length && /로그인|투표하/.test(e.textContent)).map(e => e.textContent.trim().slice(0, 40)));
@@ -120,5 +138,5 @@ setTimeout(() => { console.log(`::error::앱 동작 점검이 4분 안에 끝나
   if (live.length) fail('라이브 서버로 가는 요청: ' + [...new Set(live)].slice(0, 5).join(' , '));
   warn.forEach(w => fail('앱 스크립트 경고: ' + w));
   if (bad.length) { bad.forEach(m => console.log('::error::' + m)); process.exit(1); }
-  console.log('앱 동작 점검 통과: 라이브 서버 요청 0 · 로그인 · 클라우드 · 온라인 꺼짐 · 기기 저장 → 불러오기 됨' + (repoSet ? ' · 새 버전 알림 → 받기 → 설치 화면' : ''));
+  console.log('앱 동작 점검 통과: 라이브 서버 요청 0 · 로그인 · 클라우드 · 온라인 꺼짐 · 기기 저장 → 불러오기 됨' + (repoSet ? ' · 새 버전 알림 → 받기 → 설치 화면 · 바뀐 파일만 받기 → 적용' : ''));
 })().catch(e => { console.log('::error::앱 동작 점검을 실행하지 못함: ' + e.message); process.exit(1); });

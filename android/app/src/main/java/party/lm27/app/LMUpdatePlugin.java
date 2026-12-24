@@ -55,11 +55,50 @@ public class LMUpdatePlugin extends Plugin {
             r.put("code", PackageInfoCompat.getLongVersionCode(pi));
             r.put("name", pi.versionName);
             r.put("canInstall", canInstall());
+            r.put("web", LMWeb.enabled());          // 바뀐 파일만 받는 업데이트를 쓸 수 있는지
+            r.put("webCode", LMWeb.code());         // 덮어쓰기 층까지 친 지금 버전 코드
+            r.put("webName", LMWeb.name());         // 덮어쓰기 층의 버전 이름 (없으면 빈 칸)
             call.resolve(r);
         } catch (PackageManager.NameNotFoundException e) {
             call.reject("info");
         }
     }
+
+    // ---------- 바뀐 파일만 받는 업데이트 (LMWeb) ----------
+
+    @PluginMethod
+    public void webCheck(PluginCall call) {
+        new Thread(() -> {
+            try { call.resolve(JSObject.fromJSONObject(LMWeb.check())); }
+            catch (Exception e) { call.reject(String.valueOf(e.getMessage())); }
+        }).start();
+    }
+
+    @PluginMethod
+    public void webDownload(PluginCall call) { LMWeb.download(); call.resolve(); }
+
+    @PluginMethod
+    public void webStatus(PluginCall call) {
+        JSObject r = new JSObject();
+        r.put("state", LMWeb.state);
+        r.put("done", LMWeb.done);
+        r.put("total", LMWeb.total);
+        r.put("error", LMWeb.error);
+        call.resolve(r);
+    }
+
+    @PluginMethod
+    public void webApply(PluginCall call) {
+        try {
+            boolean now = Boolean.TRUE.equals(call.getBoolean("now", true));
+            LMWeb.apply(now);
+            call.resolve();
+            if (now) getBridge().reload();   // 새 파일로 첫 화면부터 다시 연다
+        } catch (Exception e) { call.reject(String.valueOf(e.getMessage())); }
+    }
+
+    @PluginMethod
+    public void webOk(PluginCall call) { LMWeb.ok(); call.resolve(); }
 
     @PluginMethod
     public void download(PluginCall call) {
