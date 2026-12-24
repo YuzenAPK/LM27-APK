@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="lm_window">#04060D</color>   <!-- 상태표시줄 · 내비게이션 뒤 -->
-    <color name="lm_splash">#0B1733</color>   <!-- 켤 때 화면 바탕 -->
+    <color name="lm_splash">#2B2F40</color>   <!-- 켤 때 화면 바탕 -->
 </resources>
