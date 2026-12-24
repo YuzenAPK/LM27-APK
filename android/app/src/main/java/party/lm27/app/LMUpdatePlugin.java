@@ -1,7 +1,10 @@
 package party.lm27.app;
 
+import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.net.Uri;
@@ -43,6 +46,27 @@ public class LMUpdatePlugin extends Plugin {
     private boolean canInstall() {
         if (Build.VERSION.SDK_INT < 26) return true;
         return getContext().getPackageManager().canRequestPackageInstalls();
+    }
+
+    // ---------- 화면 방향 (자동 = 폰의 자동 회전 설정을 따름 · 세로 · 가로) ----------
+    static void applyOrient(Activity a) {
+        String m = a.getSharedPreferences("lm27app", Context.MODE_PRIVATE).getString("orient", "auto");
+        a.setRequestedOrientation("port".equals(m) ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            : "land".equals(m) ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE : ActivityInfo.SCREEN_ORIENTATION_USER);
+    }
+
+    /** mode를 주면 바꾸고(auto · port · land), 지금 값을 돌려준다 */
+    @PluginMethod
+    public void orient(PluginCall call) {
+        SharedPreferences sp = getContext().getSharedPreferences("lm27app", Context.MODE_PRIVATE);
+        String m = call.getString("mode");
+        if ("auto".equals(m) || "port".equals(m) || "land".equals(m)) {
+            sp.edit().putString("orient", m).apply();
+            getActivity().runOnUiThread(() -> applyOrient(getActivity()));
+        }
+        JSObject r = new JSObject();
+        r.put("mode", sp.getString("orient", "auto"));
+        call.resolve(r);
     }
 
     @PluginMethod

@@ -76,6 +76,14 @@
                       + mk('📂', '기기에서 불러오기', '기기에 저장해 둔 내용을 골라 불러와요', '<button class="btn-ghost sm" data-lmd="load">불러오기</button>')
                       + mk('🔄', '앱 업데이트 확인', '새 버전이 있으면 앱 안에서 받아 설치해요<span class="lmu-ver"></span>', '<button class="btn-ghost sm" data-lmd="upd">확인</button>');
           r0.after(...t.children);
+          // 화면 방향: 방향 바꾸기를 아는 앱(APK)에서만 줄을 보여 준다
+          C.nativePromise('LMUpdate', 'orient', {}).then(o => {
+            const at = el.querySelector('[data-lmd="save"]'), row = at && at.closest('.su-row'); if (!row || !o || !o.mode || el.querySelector('[data-lmd="orient"]')) return;
+            const d = document.createElement('div'), opt = [['auto', '자동 회전'], ['port', '세로 고정'], ['land', '가로 고정']];
+            d.innerHTML = mk('📐', '화면 방향', '자동 회전은 폰의 회전 설정을 따라가요', `<select data-lmd="orient" aria-label="화면 방향">${opt.map(([v, n]) => `<option value="${v}"${v === o.mode ? ' selected' : ''}>${n}</option>`).join('')}</select>`);
+            row.before(...d.children);
+            el.querySelector('[data-lmd="orient"]').onchange = e => C.nativePromise('LMUpdate', 'orient', { mode: e.target.value }).catch(() => UI.toast('화면 방향을 바꾸지 못했습니다'));
+          }).catch(() => {});
           el.querySelector('[data-lmd="save"]').onclick = () => Dev.save();
           el.querySelector('[data-lmd="load"]').onclick = () => Dev.load();
           C.nativePromise('LMUpdate', 'info', {}).then(me => {   // 지금 버전 (받아 둔 파일 업데이트까지 친 것)

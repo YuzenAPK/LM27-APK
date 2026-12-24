@@ -52,6 +52,7 @@ setTimeout(() => { console.log(`::error::앱 동작 점검이 4분 안에 끝나
       if (pl === 'LMUpdate') {
         const U = window.__upd = window.__upd || { calls: [] }; U.calls.push(m);
         if (m === 'info') return { pkg: 'party.lm27.app', code: 1, name: '0.0.1', canInstall: true, web: !!window.__webMode, webCode: 1, webName: '' };
+        if (m === 'orient') return { mode: window.__orient = o.mode || window.__orient || 'auto' };
         if (m === 'webCheck') return window.__webMode ? { update: true, code: 50, name: '5.0.0', size: 3670016 } : { update: false, native: false };
         if (m === 'webDownload' || m === 'webApply' || m === 'webOk') return {};
         if (m === 'webStatus') return { state: 'done', done: 3670016, total: 3670016, error: '' };
@@ -124,6 +125,13 @@ setTimeout(() => { console.log(`::error::앱 동작 점검이 4분 안에 끝나
   await step('기기 저장 → 불러오기', async () => {
     await p.getByText('설정', { exact: true }).first().click(); await p.waitForTimeout(1500);
     await p.locator('[data-lmd="save"]').scrollIntoViewIfNeeded({ timeout: 8000 });
+    // 화면 방향: 설정에서 고르면 앱에 전달되고, 세로로 돌려도 옆으로 넘치지 않는다
+    await p.locator('[data-lmd="orient"]').selectOption('port', { timeout: 8000 }); await p.waitForTimeout(300);
+    if (await p.evaluate(() => window.__orient) !== 'port') fail('화면 방향 설정이 앱에 전달되지 않음');
+    await p.setViewportSize({ width: 412, height: 915 }); await p.waitForTimeout(800);
+    const over = await p.evaluate(() => document.documentElement.scrollWidth - innerWidth); if (over > 2) fail('세로 화면에서 옆으로 넘침: ' + over + 'px');
+    if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT });
+    await p.setViewportSize({ width: 915, height: 412 }); await p.waitForTimeout(500);
     await p.evaluate(() => localStorage.setItem('lm27.zzsmoke', '"왕복"'));
     await p.locator('[data-lmd="save"]').click(); await p.waitForTimeout(800);
     await p.evaluate(() => localStorage.removeItem('lm27.zzsmoke'));
