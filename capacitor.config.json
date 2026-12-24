@@ -1,5 +1,6 @@
 {
   "appId": "party.lm27.app",
   "appName": "LM 27",
-  "webDir": "www"
+  "webDir": "www",
+  "plugins": { "SystemBars": { "style": "DARK" } }
 }

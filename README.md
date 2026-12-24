@@ -95,3 +95,8 @@ Actions 탭 › **APK 빌드 · 릴리스** › **Run workflow**에서 버전(�
 - **처음 한 번:** Settings › Pages › Build and deployment › Source를 **GitHub Actions**로 바꿉니다. 꺼져 있으면 APK 릴리스는 그대로 되고 Pages 올리기만 실패합니다.
 - 제작용은 이 방식을 쓰지 않습니다 (전체 APK만).
 - 코드: `android/app/src/main/java/party/lm27/app/LMWeb.java` · `LMWebClient.java`, `safety/webfiles.py`, 워크플로의 "서명" 단계와 `pages` 작업
+
+## 알림에 들어가는 "이번에 바뀐 것"
+
+- 게임: 원본 업데이트 노트에서 지난 배포보다 새 버전의 항목 (버전이 그대로면 원본 커밋 제목)
+- 앱: `android/` · `app-src/`를 바꾼 커밋의 본문에 있는 `알림:` 줄 (없으면 커밋 제목). 규칙은 `CLAUDE.md`

@@ -94,7 +94,12 @@ jobs:
           MSG="📦 **LM27 ${TAG#v}**${GV:+ · 본 서버 $GV}${VC:+ · 버전 코드 $VC} · 알림 시험 (새 빌드 아님)
           APK 받기: <${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${TAG}/${A}>
           기존 앱 위에 덮어 설치"
-          jq -n --arg c "$MSG" '{username: "LM27 APK 빌드", content: $c, allowed_mentions: {parse: []}}' > hook.json
+          CH=$(tr -d '\r' <<< "$BODY" | sed -n '/^### 이번에 바뀐 것/,$p' | tail -n +2)
+          [ -z "$CH" ] || MSG="${MSG}
+
+          **이번에 바뀐 것**
+          ${CH}"
+          jq -n --arg c "$MSG" '{username: "LM27 APK 빌드", content: $c[:1900], allowed_mentions: {parse: []}}' > hook.json
           curl -fsS -o /dev/null -H 'Content-Type: application/json' --data @hook.json "$HOOK" && echo "디스코드에 알렸습니다: $TAG"
 
   build:
@@ -113,6 +118,8 @@ jobs:
     steps:
       - name: 앱 레포 받기
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # 지난 배포 뒤 앱에서 바뀐 것을 커밋 기록에서 찾는다
 
       - name: 게임 레포 받기 (읽기만 함)
         uses: actions/checkout@v4
@@ -247,6 +254,22 @@ jobs:
           [ -n "$APKS" ] || { echo "::error::빌드된 APK가 없습니다"; exit 1; }
           echo "APKS=$APKS" >> "$GITHUB_ENV"
 
+      - name: 바뀐 것 정리 (디스코드 알림 · 릴리스 설명에 넣을 짧은 문구)
+        # 지난 배포용 릴리스와 비교한다. 게임 = 업데이트 노트, 앱 = 커밋의 '알림:' 줄. 실패해도 배포는 계속한다
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=60" --jq '[.[] | select((.draft|not) and (.tag_name|startswith("dev-")|not))
+            | {c: ((.body|capture("버전 코드 (?<c>[0-9]+)").c|tonumber)? // 0), body}] | max_by(.c) | .body // ""' > prev.md || : > prev.md
+          PV=$(grep -oE '본 서버 버전 [0-9.]+' prev.md | head -1 | grep -oE '[0-9.]+$' || true)
+          PS=$(grep -oE '@ [0-9a-f]{7} ' prev.md | head -1 | tr -d '@ ' || true)
+          PA=$(grep -oE '앱 코드: [0-9a-f]{7}' prev.md | head -1 | grep -oE '[0-9a-f]{7}$' || true)
+          : > glog.txt
+          if [ -n "$PS" ] && [ "$PS" != "$GAME_SHA" ]; then
+            gh api "repos/${GAME_REPO}/compare/${PS}...${GAME_SHA}" --jq '.commits[].commit.message | split("\n")[0]' > glog.txt 2>/dev/null || : > glog.txt; fi
+          python3 safety/changes.py game "$PV" "$PS" "$PA" < glog.txt > changes.txt || echo "바뀐 내용을 정리하지 못했습니다" > changes.txt
+          echo "지난 배포: 게임 $PV $PS · 앱 $PA"; cat changes.txt
+
       - name: 릴리스 올리기
         # 배포용 = 태그 v<버전> · 제작용 = 태그 dev-v<버전> (따로 진행, 버전도 따로 정해도 됨)
         env:
@@ -276,6 +299,7 @@ jobs:
 
           <!-- lm27-update {"code":$((1000 + VCODE)),"name":"${VERSION}","apk":"$(apk_of $F)"} -->
           NOTES
+            { echo; echo "### 이번에 바뀐 것"; cat changes.txt; } >> notes.md
             gh release create "$(tag_of $F)" "$(apk_of $F)" --target "$GITHUB_SHA" --title "$TITLE" --notes-file notes.md $PRE
           done
 
@@ -296,8 +320,11 @@ jobs:
           MSG="${MSG}
           APK 받기: <${R}/download/v${TAGV}/${A}>"
           MSG="${MSG}
-          게임 원본 ${GAME_SHA} · 기존 앱 위에 덮어 설치"
-          jq -n --arg c "$MSG" '{username: "LM27 APK 빌드", content: $c, allowed_mentions: {parse: []}}' > hook.json
+          게임 원본 ${GAME_SHA} · 기존 앱 위에 덮어 설치
+
+          **이번에 바뀐 것**
+          $(head -c 3000 changes.txt | iconv -c -f utf-8 -t utf-8)"
+          jq -n --arg c "$MSG" '{username: "LM27 APK 빌드", content: $c[:1900], allowed_mentions: {parse: []}}' > hook.json
           curl -fsS -o /dev/null -H 'Content-Type: application/json' --data @hook.json "$HOOK" && echo "디스코드에 알렸습니다"
           rm -f hook.json
 
