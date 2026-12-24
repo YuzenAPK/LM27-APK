@@ -136,6 +136,7 @@ jobs:
           TAGV="$VERSION"
           taken() { gh release view "v$1" > /dev/null 2>&1 || gh release view "dev-v$1" > /dev/null 2>&1; }
           if taken "$TAGV"; then TAGV="$VERSION-$SHA7"; fi
+          if taken "$TAGV"; then TAGV="$VERSION-$SHA7-r$VCODE"; fi   # 게임은 그대로이고 앱만 다시 빌드한 경우: 실행 번호를 붙인다
           if taken "$TAGV"; then echo "::error::릴리스 v$TAGV 가 이미 있습니다"; exit 1; fi
           echo "버전 이름 $VERSION (게임 $GV) · 태그 v$TAGV"
           { echo "VERSION=$VERSION"; echo "TAGV=$TAGV"; echo "GAME_SHA=$SHA7"; echo "GAME_VER=$GV"; } >> "$GITHUB_ENV"
