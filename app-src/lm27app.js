@@ -79,7 +79,7 @@
           el.querySelector('[data-lmd="save"]').onclick = () => Dev.save();
           el.querySelector('[data-lmd="load"]').onclick = () => Dev.load();
           C.nativePromise('LMUpdate', 'info', {}).then(me => {   // 지금 버전 (받아 둔 파일 업데이트까지 친 것)
-            const v = el.querySelector('.lmu-ver'); if (v) v.textContent = ` · 지금 ${me.webName || me.name} (${Math.max(+me.code || 0, +me.webCode || 0)})`;
+            const v = el.querySelector('.lmu-ver'); if (v) v.textContent = ` · 지금 버전 ${me.webName || me.name} (${Math.max(+me.code || 0, +me.webCode || 0)})`;
           }).catch(() => {});
           el.querySelector('[data-lmd="upd"]').onclick = async () => {
             const f = window.LMUpdate ? await window.LMUpdate.check(true) : null;

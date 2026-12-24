@@ -104,6 +104,7 @@ jobs:
     timeout-minutes: 40
     outputs:
       web: ${{ steps.web.outputs.web }}
+      manifest: ${{ steps.web.outputs.manifest }}
     env:
       VERSION: ${{ needs.check.outputs.version }}
       GAME_REF: ${{ needs.check.outputs.ref }}
@@ -303,7 +304,9 @@ jobs:
       - name: 게임 파일 사이트 묶기 (바뀐 파일만 받는 업데이트용)
         id: web
         if: env.WEB_SITE != ''
-        run: echo "web=true" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "web=true" >> "$GITHUB_OUTPUT"
+          echo "manifest=$(sha256sum "$WEB_SITE/manifest.json" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-pages-artifact@v3
         if: env.WEB_SITE != ''
@@ -324,3 +327,20 @@ jobs:
       name: github-pages
     steps:
       - uses: actions/deploy-pages@v4
+      - name: 올라간 파일 확인 (앱처럼 받아서 해시 대조)
+        env:
+          WANT: ${{ needs.build.outputs.manifest }}
+        run: |
+          OWNER="${GITHUB_REPOSITORY%%/*}"; B="https://${OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}"
+          for i in $(seq 1 30); do   # 퍼지는 데 조금 걸릴 수 있다
+            curl -fsS -m 30 -o m.json "$B/manifest.json?t=$(date +%s)$i" && [ "$(sha256sum m.json | cut -d' ' -f1)" = "$WANT" ] && break
+            [ "$i" = 30 ] && { echo "::error::Pages의 목록이 이번 빌드와 다릅니다"; exit 1; }
+            sleep 10
+          done
+          curl -fsS -m 30 -o m.sig "$B/manifest.sig?t=$(date +%s)"; [ -s m.sig ]
+          for P in /index.html /js/lm27app.js /js/lm27app-guard.js /js/updates.js; do
+            H=$(jq -r --arg p "$P" '.files[$p][0]' m.json)
+            curl -fsS -m 60 -o o "$B/f/$H"
+            [ "$(sha256sum o | cut -d' ' -f1)" = "$H" ] || { echo "::error::$P 내용이 목록과 다릅니다"; exit 1; }
+          done
+          echo "Pages 확인됨: 버전 코드 $(jq .code m.json) · 파일 $(jq '.files|length' m.json)개 목록"
