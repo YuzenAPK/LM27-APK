@@ -1,0 +1,51 @@
+name: 서명 키 만들기 (처음 한 번)
+
+# 태블릿 · 폰에서도 되게: 키를 GitHub 서버에서 만들고, 비밀번호로 암호화해 레포에 넣는다
+#   준비: Settings › Secrets and variables › Actions에 LM27_KEY_PASS (16자 이상의 긴 비밀번호) 하나만 넣는다
+#   결과: signing/lm27-release.jks.enc (AES-256 암호화된 키). 비밀번호 없이는 쓸 수 없다
+#   이미 키 파일이 있으면 아무것도 하지 않는다 (키를 바꾸면 업데이트가 끊기므로 덮어쓰지 않음)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  key:
+    runs-on: ubuntu-latest
+    env:
+      PASS: ${{ secrets.LM27_KEY_PASS }}
+      ENC: signing/lm27-release.jks.enc
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 확인
+        run: |
+          if [ ${#PASS} -lt 16 ]; then
+            echo "::error::Secret LM27_KEY_PASS가 없거나 16자보다 짧습니다. 긴 비밀번호를 넣고 다시 실행하세요"; exit 1; fi
+          if [ -e "$ENC" ]; then
+            echo "::error::이미 키가 있습니다 ($ENC). 키를 바꾸면 기존 앱이 업데이트되지 않으므로 새로 만들지 않습니다"; exit 1; fi
+
+      - name: 키 만들기 · 암호화
+        run: |
+          K="$RUNNER_TEMP/k.jks"
+          keytool -genkeypair -keystore "$K" -storetype PKCS12 -alias lm27 -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass:env PASS -keypass:env PASS -dname "CN=LM27"
+          mkdir -p signing
+          openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -in "$K" -out "$ENC" -pass env:PASS
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in "$ENC" -out "$RUNNER_TEMP/k2.jks" -pass env:PASS
+          cmp "$K" "$RUNNER_TEMP/k2.jks"
+          echo "### 서명 키를 만들었습니다" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          keytool -list -keystore "$K" -storepass:env PASS | grep "SHA-256" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          rm -f "$K" "$RUNNER_TEMP/k2.jks"
+
+      - name: 레포에 올리기
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$ENC"
+          git commit -m "서명 키 추가 (암호화됨)"
+          git push

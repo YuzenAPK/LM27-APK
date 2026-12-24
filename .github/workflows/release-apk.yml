@@ -1,0 +1,271 @@
+name: APK 빌드 · 릴리스
+
+# 실행: Actions 탭 › "APK 빌드 · 릴리스" › Run workflow (수동) · 3시간마다 자동 (원본 main이 바뀌었을 때만, 배포용만)
+#   1) 원본 게임 레포(2piece227)를 읽기만 해서(고치지 않음, 원본에 쓰는 권한 없음) prepare.sh로 www/를 만들고
+#      자동 점검(safety/check.sh): 모르는 외부 주소가 새로 생기거나 앱 오프라인 장치가 기대는 코드가 바뀌면 멈춘다
+#   2) 릴리스 APK를 빌드해 고정 키로 서명한 뒤
+#   3) v<버전> 프리릴리스로 올린다
+# 종류: share(배포용, 태그 v<버전>) · dev(제작용, 태그 dev-v<버전>) · both(둘 다, 릴리스 두 개)
+# 버전 코드는 1000 + 실행 번호 (두 앱을 따로 실행해도 매번 커진다. 1000부터라 새 레포로 옮겨도 예전 설치 위에 덮어 설치됨)
+# 서명 키 (둘 중 하나):
+#   A. 태블릿 · 폰: Secret LM27_KEY_PASS 하나 + "서명 키 만들기" 워크플로가 만든 signing/lm27-release.jks.enc
+#   B. 컴퓨터에서 만든 키: Secrets LM27_KEYSTORE_B64 · LM27_KEYSTORE_PASSWORD · LM27_KEY_ALIAS · LM27_KEY_PASSWORD
+
+on:
+  schedule:
+    - cron: '17 */3 * * *'   # 3시간마다 :17분 (UTC 0·3·6…시 = KST 0:17 · 3:17 · 6:17 · 9:17 · 12:17 · 15:17 · 18:17 · 21:17). 정각은 밀려서 피함
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '버전 이름. 비워 두면 게임 버전(본 서버 업데이트 노트의 최신 버전, 예: 2.0.6)을 그대로 쓴다'
+        required: false
+        default: ''
+      game_ref:
+        description: '게임 레포 브랜치 · 태그 · 커밋'
+        required: true
+        default: main
+      kind:
+        description: '만들 앱 (share 배포용 · dev 제작용 · both 둘 다)'
+        type: choice
+        options: [share, dev, both]
+        default: share
+      notify_only:
+        description: '빌드하지 않고, 최신 배포용 APK 링크만 디스코드에 다시 보내기 (알림 시험용)'
+        type: boolean
+        default: false
+      prerelease:
+        description: '프리릴리스로 올리기'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-apk
+  cancel-in-progress: false
+
+env:
+  GAME_REPO: 2piece227/League-maneger-27   # 원본 (라이브 lm27.party의 main). 읽기만 한다
+
+jobs:
+  # 자동 실행: 원본 main이 마지막 릴리스 이후 바뀌었을 때만 빌드한다 (수동 실행은 항상 빌드)
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.c.outputs.build }}
+      ref: ${{ steps.c.outputs.ref }}
+      version: ${{ steps.c.outputs.version }}
+    steps:
+      - id: c
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "${{ inputs.notify_only }}" = true ]; then echo "build=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ "$EVENT" != schedule ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"; echo "ref=${{ inputs.game_ref }}" >> "$GITHUB_OUTPUT"; echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"; exit 0; fi
+          SHA=$(git ls-remote "https://github.com/${GAME_REPO}" refs/heads/main | cut -f1)
+          [ -n "$SHA" ] || { echo "::error::원본 main을 읽지 못했습니다"; exit 1; }
+          if gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=50" --jq '.[].body' | grep -q "@ ${SHA::7} "; then
+            echo "원본 main ${SHA::7} 은 이미 릴리스되어 있습니다. 건너뜁니다"; echo "build=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          echo "원본 main ${SHA::7} 새로 빌드"
+          echo "build=true" >> "$GITHUB_OUTPUT"; echo "ref=$SHA" >> "$GITHUB_OUTPUT"
+          echo "version=" >> "$GITHUB_OUTPUT"   # 빌드에서 게임 버전으로 정한다
+
+  # 알림 시험: 최신 배포용 릴리스의 APK 바로 받기 링크만 디스코드에 보낸다 (빌드 · 릴리스 없음)
+  notify:
+    needs: check
+    if: inputs.notify_only == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          HOOK: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: |
+          if [ -z "$HOOK" ]; then echo "::error::DISCORD_WEBHOOK_URL Secret이 없습니다"; exit 1; fi
+          REL=$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=30" --jq '[.[] | select(.tag_name | startswith("dev-") | not)][0]')
+          TAG=$(jq -r .tag_name <<< "$REL"); A=$(jq -r '[.assets[].name | select(endswith(".apk"))][0]' <<< "$REL"); BODY=$(jq -r .body <<< "$REL")
+          [ -n "$TAG" ] && [ "$A" != null ] || { echo "::error::배포용 릴리스를 찾지 못했습니다"; exit 1; }
+          GV=$(grep -oE '본 서버 버전 [0-9.]+' <<< "$BODY" | grep -oE '[0-9.]+$' || true)
+          VC=$(grep -oE '버전 코드 [0-9]+' <<< "$BODY" | head -1 | grep -oE '[0-9]+$' || true)
+          MSG="📦 **LM27 ${TAG#v}**${GV:+ · 본 서버 $GV}${VC:+ · 버전 코드 $VC} · 알림 시험 (새 빌드 아님)
+          APK 받기: <${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${TAG}/${A}>
+          기존 앱 위에 덮어 설치"
+          jq -n --arg c "$MSG" '{username: "LM27 APK 빌드", content: $c, allowed_mentions: {parse: []}}' > hook.json
+          curl -fsS -o /dev/null -H 'Content-Type: application/json' --data @hook.json "$HOOK" && echo "디스코드에 알렸습니다: $TAG"
+
+  build:
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      GAME_REF: ${{ needs.check.outputs.ref }}
+      VCODE: ${{ github.run_number }}
+      KIND: ${{ inputs.kind || 'share' }}
+    steps:
+      - name: 앱 레포 받기
+        uses: actions/checkout@v4
+
+      - name: 게임 레포 받기 (읽기만 함)
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.GAME_REPO }}
+          ref: ${{ env.GAME_REF }}
+          path: game
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: 버전 정하기 (본 서버와 같은 이름)
+        # 버전 이름 = 게임 js/updates.js 맨 위 업데이트 노트의 버전 (본 서버에 보이는 버전). 수동 입력이 있으면 그것
+        # 태그 = v<버전>. 같은 게임 버전으로 이미 릴리스가 있으면(버전은 그대로인데 원본 코드만 바뀐 경우) v<버전>-<원본 커밋 7자리>
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          GV=$(grep -oE "v: '[0-9]+\.[0-9]+\.[0-9]+'" game/js/updates.js | head -1 | grep -oE "[0-9]+\.[0-9]+\.[0-9]+" || true)
+          [ -n "$VERSION" ] || VERSION="$GV"
+          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$'; then
+            echo "::error::버전을 정하지 못했습니다: '$VERSION' (게임 버전 '$GV')"; exit 1; fi
+          SHA7=$(git -C game rev-parse --short=7 HEAD)
+          TAGV="$VERSION"
+          taken() { gh release view "v$1" > /dev/null 2>&1 || gh release view "dev-v$1" > /dev/null 2>&1; }
+          if taken "$TAGV"; then TAGV="$VERSION-$SHA7"; fi
+          if taken "$TAGV"; then echo "::error::릴리스 v$TAGV 가 이미 있습니다"; exit 1; fi
+          echo "버전 이름 $VERSION (게임 $GV) · 태그 v$TAGV"
+          { echo "VERSION=$VERSION"; echo "TAGV=$TAGV"; echo "GAME_SHA=$SHA7"; echo "GAME_VER=$GV"; } >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Android SDK 준비
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" > /dev/null
+          echo "sdk.dir=$ANDROID_HOME" > android/local.properties
+
+      - name: 웹 파일 준비
+        env:
+          LM27_REPO: ${{ github.repository }}   # 앱 안 업데이트가 확인할 레포 (이 레포)
+        run: |
+          npm ci
+          ./prepare.sh "$GITHUB_WORKSPACE/game"
+          ./safety/check.sh www
+
+      - name: 앱 동작 점검 (크롬에서 앱처럼 띄워 보기)
+        timeout-minutes: 10
+        run: |
+          echo "playwright 받기"; npm i --prefix "$RUNNER_TEMP/pw" --no-save --no-audit --no-fund playwright@1.63.0 > /dev/null
+          echo "크롬 설치"; timeout 300 "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps chromium > /dev/null
+          echo "점검 시작"; NODE_PATH="$RUNNER_TEMP/pw/node_modules" node safety/smoke.js www
+
+      - name: 안드로이드 프로젝트에 넣기
+        run: npx cap sync android
+
+      - name: 릴리스 APK 빌드
+        working-directory: android
+        run: |
+          case "$KIND" in
+            share) T="assembleShareRelease" ;;
+            dev)   T="assembleDevRelease" ;;
+            *)     T="assembleShareRelease assembleDevRelease" ;;
+          esac
+          LM27_VERSION_CODE=$((1000 + VCODE)) LM27_VERSION_NAME="$VERSION" ./gradlew $T --no-daemon
+
+      - name: 서명
+        env:
+          KS: ${{ secrets.LM27_KEYSTORE_B64 }}
+          KSP: ${{ secrets.LM27_KEYSTORE_PASSWORD }}
+          KA: ${{ secrets.LM27_KEY_ALIAS }}
+          KP: ${{ secrets.LM27_KEY_PASSWORD }}
+          PASS: ${{ secrets.LM27_KEY_PASS }}
+        run: |
+          BT="$ANDROID_HOME/build-tools/36.0.0"
+          J="$RUNNER_TEMP/lm27.jks"
+          if [ -n "$KS" ] && [ -n "$KSP" ] && [ -n "$KA" ] && [ -n "$KP" ]; then
+            printf '%s' "$KS" | base64 -d > "$J"
+          elif [ -n "$PASS" ] && [ -f signing/lm27-release.jks.enc ]; then
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in signing/lm27-release.jks.enc -out "$J" -pass env:PASS \
+              || { echo "::error::키를 풀지 못했습니다. LM27_KEY_PASS가 키를 만들 때와 같은지 확인하세요"; exit 1; }
+            KSP="$PASS"; KP="$PASS"; KA=lm27
+          else
+            echo "::error::서명 키가 없습니다. Secret LM27_KEY_PASS를 넣고 '서명 키 만들기' 워크플로를 먼저 실행하세요 (README 참고)"; exit 1
+          fi
+          export KSP KP
+          APKS=""
+          for F in share dev; do
+            IN="android/app/build/outputs/apk/$F/release/app-$F-release-unsigned.apk"
+            [ -f "$IN" ] || continue
+            if [ "$F" = share ]; then OUT="LM27-${TAGV}.apk"; else OUT="LM27-dev-${TAGV}.apk"; fi
+            "$BT/apksigner" sign --ks "$J" --ks-pass env:KSP --ks-key-alias "$KA" --key-pass env:KP --out "$OUT" "$IN"
+            "$BT/apksigner" verify "$OUT"
+            "$BT/aapt2" dump badging "$OUT" | sed -n 1p
+            APKS="$APKS $OUT"
+          done
+          rm -f "$J"
+          [ -n "$APKS" ] || { echo "::error::빌드된 APK가 없습니다"; exit 1; }
+          echo "APKS=$APKS" >> "$GITHUB_ENV"
+
+      - name: 릴리스 올리기
+        # 배포용 = 태그 v<버전> · 제작용 = 태그 dev-v<버전> (따로 진행, 버전도 따로 정해도 됨)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRE: ${{ (github.event_name == 'schedule' || inputs.prerelease) && '--prerelease' || '' }}
+        run: |
+          tag_of() { if [ "$1" = share ]; then echo "v${TAGV}"; else echo "dev-v${TAGV}"; fi; }
+          apk_of() { if [ "$1" = share ]; then echo "LM27-${TAGV}.apk"; else echo "LM27-dev-${TAGV}.apk"; fi; }
+          KINDS=""; for F in share dev; do [ -f "$(apk_of $F)" ] && KINDS="$KINDS $F"; done
+          for F in $KINDS; do   # 하나라도 이미 있으면 아무것도 올리지 않는다
+            if gh release view "$(tag_of $F)" > /dev/null 2>&1; then
+              echo "::error::릴리스 $(tag_of $F) 가 이미 있습니다. 다른 버전으로 실행하세요"; exit 1; fi
+          done
+          for F in $KINDS; do
+            if [ "$F" = share ]; then NAME="배포용"; PKG="party.lm27.app"; TITLE="LM27 ${TAGV}"
+            else NAME="제작용"; PKG="party.lm27.app.dev"; TITLE="LM27 개발 ${TAGV}"; fi
+            cat > notes.md <<NOTES
+          LM27 안드로이드 앱 ${NAME} (오프라인 전용) ${VERSION}
+
+          - 패키지: ${PKG} (배포용 party.lm27.app · 제작용 party.lm27.app.dev는 따로 설치되고 저장 데이터도 따로입니다)
+          - 게임: ${GAME_REPO} @ ${GAME_SHA} (${GAME_REF}) · 본 서버 버전 ${GAME_VER}
+          - 앱 코드: ${GITHUB_SHA::7} · 버전 코드 $((1000 + VCODE))
+          - 라이브 서버(lm27.party · Supabase)에 접속하지 않습니다. 로그인 · 클라우드 세이브 · 온라인 대련은 꺼져 있습니다.
+          - 설정 › 데이터 › 기기에 저장 / 기기에서 불러오기. 앱을 지우면 기기 저장도 함께 지워집니다.
+
+          설치: APK를 받아 열고 "출처를 알 수 없는 앱 설치"를 허용하세요. 안드로이드 7.0 이상.
+
+          <!-- lm27-update {"code":$((1000 + VCODE)),"name":"${VERSION}","apk":"$(apk_of $F)"} -->
+          NOTES
+            gh release create "$(tag_of $F)" "$(apk_of $F)" --target "$GITHUB_SHA" --title "$TITLE" --notes-file notes.md $PRE
+          done
+
+      - name: 디스코드 관리자 채널에 알리기
+        # Secret DISCORD_WEBHOOK_URL(관리자 채널 웹후크 주소)이 있을 때만. 배포용 APK 바로 받기 링크만 보낸다. 실패해도 릴리스는 성공으로 남는다
+        continue-on-error: true
+        env:
+          HOOK: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ -z "$HOOK" ]; then echo "DISCORD_WEBHOOK_URL Secret이 없어 건너뜁니다"; exit 0; fi
+          R="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases"
+          if [ "$EVENT" = schedule ]; then HOW="자동 빌드"; else HOW="수동 빌드"; fi
+          MSG="📦 **LM27 ${VERSION}** · 본 서버 ${GAME_VER} · 버전 코드 $((1000 + VCODE)) · ${HOW}"
+          # 배포용 APK 바로 받기 링크만 (릴리스 페이지 · 제작용 링크는 보내지 않는다)
+          A="LM27-${TAGV}.apk"
+          if [ ! -f "$A" ]; then echo "배포용 APK가 없어 디스코드 알림을 건너뜁니다"; exit 0; fi
+          MSG="${MSG}
+          APK 받기: <${R}/download/v${TAGV}/${A}>"
+          MSG="${MSG}
+          게임 원본 ${GAME_SHA} · 기존 앱 위에 덮어 설치"
+          jq -n --arg c "$MSG" '{username: "LM27 APK 빌드", content: $c, allowed_mentions: {parse: []}}' > hook.json
+          curl -fsS -o /dev/null -H 'Content-Type: application/json' --data @hook.json "$HOOK" && echo "디스코드에 알렸습니다"
+          rm -f hook.json
