@@ -122,8 +122,8 @@ final class LMWeb {
     static boolean active() { return !overlay.isEmpty(); }
 
     static long apkCode() { return apkCode; }
-    static long code() { return Math.max(stagedCode, overlay.isEmpty() ? apkCode : Math.max(webCode, apkCode)); }
-    static String name() { return overlay.isEmpty() ? "" : webName; }
+    static long code() { return Math.max(stagedCode, Math.max(webCode, apkCode)); }
+    static String name() { return webName; }
     static boolean enabled() { return BuildConfig.LM_WEB_BASE.startsWith("https://"); }
 
     /**
@@ -145,6 +145,7 @@ final class LMWeb {
         Map<String, String> base = builtin();
         Map<String, Long> n = new LinkedHashMap<>();
         long size = 0;
+        boolean changed = false;
         JSONObject files = m.getJSONObject("files");
         for (Iterator<String> it = files.keys(); it.hasNext(); ) {
             String p = it.next();
@@ -152,11 +153,14 @@ final class LMWeb {
             String sha = e.getString(0);
             if (!sha.matches("[0-9a-f]{64}")) throw new Exception("잘못된 목록");
             String cur = overlay.containsKey(p) ? overlay.get(p) : base.get(p);
-            if (sha.equals(cur) || n.containsKey(sha) || new File(objDir, sha).isFile()) continue;
+            if (sha.equals(cur)) continue;
+            changed = true;
+            if (n.containsKey(sha) || new File(objDir, sha).isFile()) continue;   // 이미 받아 둔 내용
             long sz = e.getLong(1);
             n.put(sha, sz);
             size += sz;
         }
+        if (!changed) { r.put("update", false); return r; }   // 다시 빌드했을 뿐 내용이 같으면 알리지 않는다
         pending = m;
         need = n;
         r.put("update", true);

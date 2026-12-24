@@ -141,7 +141,7 @@ jobs:
           echo "버전 이름 $VERSION (게임 $GV) · 태그 v$TAGV"
           { echo "VERSION=$VERSION"; echo "TAGV=$TAGV"; echo "GAME_SHA=$SHA7"; echo "GAME_VER=$GV"; } >> "$GITHUB_ENV"
           # 바뀐 파일만 받는 업데이트: 안드로이드 쪽 파일이 같으면 같은 판(native). 다르면 앱은 전체 APK로만 업데이트한다
-          NATIVE=$(git ls-files -z android/app/src android/app/build.gradle android/build.gradle android/variables.gradle android/gradle package-lock.json \
+          NATIVE=$(git ls-files -z android/app/src android/app/build.gradle android/build.gradle android/variables.gradle android/gradle package-lock.json capacitor.config.json \
             | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16)
           OWNER="${GITHUB_REPOSITORY%%/*}"; REPO_NAME="${GITHUB_REPOSITORY#*/}"
           WEB_BASE="https://${OWNER,,}.github.io/${REPO_NAME}/"
